@@ -1,0 +1,31 @@
+<launch>
+  <!-- Voxblox++ full semantic pipeline, headless: upstream vpp_pipeline.launch
+       (mask_rcnn_node.launch + semantic_depth_segmentation.launch + gsm_node.launch) with
+       visualization off, the COCO weights from /weights and use_sim_time for bag playback. -->
+  <arg name="scene_name" default="asl_office_floor" />
+  <arg name="sensor_name" default="primesense" />
+  <arg name="model_path" default="/weights/mask_rcnn_coco.h5" />
+  <param name="use_sim_time" value="true" />
+
+  <node name="mask_rcnn" pkg="mask_rcnn_ros" type="mask_rcnn_node.py" output="log">
+    <param name="~input" value="/camera/rgb/image_raw" />
+    <param name="~visualization" value="false" />
+    <param name="~model_path" value="$(arg model_path)" />
+  </node>
+
+  <node name="depth_segmentation_node" pkg="depth_segmentation" type="depth_segmentation_node" output="screen">
+    <rosparam command="load" file="$(find depth_segmentation)/cfg/$(arg sensor_name)_topics.yaml"/>
+    <rosparam command="load" file="$(find depth_segmentation)/cfg/$(arg sensor_name)_config.yaml"/>
+    <param name="semantic_instance_segmentation/enable" value="true"/>
+    <param name="label_display" value="false"/>
+  </node>
+
+  <node name="gsm_node" pkg="gsm_node" type="gsm_node" output="screen">
+    <rosparam command="load" file="$(find gsm_node)/cfg/default.yaml" />
+    <rosparam command="load" file="$(find gsm_node)/cfg/$(arg scene_name).yaml" />
+    <param name="semantic_instance_segmentation/enable_semantic_instance_segmentation" value="true" />
+    <param name="meshing/visualize" value="false" />
+    <param name="meshing/update_mesh_every_n_sec" value="0.0" />
+    <param name="meshing/mesh_filename" value="vpp_mesh.ply" />
+  </node>
+</launch>
