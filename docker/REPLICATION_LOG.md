@@ -307,4 +307,4 @@ CPU-only geometric path is unchanged. Scratch logs: `build_rerun_cpu.log`, `buil
 ## Maintenance (2026-12-20)
 
 - The GHCR image build (GitHub Actions, osrr-docker.yml) failed at the first `apt-get update`: the base image's ROS apt source, http://snapshots.ros.org/noetic/final/ubuntu, now answers 403 Forbidden. The Dockerfile now removes that source right after `FROM` and uses http://packages.ros.org/ros/ubuntu (focal) with the current ROS signing key (ros/rosdistro `ros.key`). Nothing else changed; the result above is unchanged.
-- CI result: CI_PENDING
+- CI result: GitHub Actions run 50679674835 succeeded; image pushed to ghcr.io/opensourceroboticsrepos/ethz-asl__voxblox-plusplus:demo.
