@@ -1,0 +1,24 @@
+<launch>
+  <!-- Voxblox++ in geometric-only mode (no Mask R-CNN): depth_segmentation + gsm_node,
+       headless (no PCL visualizer, no OpenCV windows). Mirrors upstream vpp_pipeline.launch
+       with the mask_rcnn_ros node removed and semantic instance segmentation disabled. -->
+  <arg name="scene_name" default="asl_office_floor" />
+  <arg name="sensor_name" default="primesense" />
+  <param name="use_sim_time" value="true" />
+
+  <node name="depth_segmentation_node" pkg="depth_segmentation" type="depth_segmentation_node" output="screen">
+    <rosparam command="load" file="$(find depth_segmentation)/cfg/$(arg sensor_name)_topics.yaml"/>
+    <rosparam command="load" file="$(find depth_segmentation)/cfg/$(arg sensor_name)_config.yaml"/>
+    <param name="semantic_instance_segmentation/enable" value="false"/>
+    <param name="label_display" value="false"/>
+  </node>
+
+  <node name="gsm_node" pkg="gsm_node" type="gsm_node" output="screen">
+    <rosparam command="load" file="$(find gsm_node)/cfg/default.yaml" />
+    <rosparam command="load" file="$(find gsm_node)/cfg/$(arg scene_name).yaml" />
+    <param name="semantic_instance_segmentation/enable_semantic_instance_segmentation" value="false" />
+    <param name="meshing/visualize" value="false" />
+    <param name="meshing/update_mesh_every_n_sec" value="0.0" />
+    <param name="meshing/mesh_filename" value="vpp_mesh.ply" />
+  </node>
+</launch>

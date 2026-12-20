@@ -1,0 +1,67 @@
+# Voxblox++ SEMANTIC mode (the paper's full pipeline) with the Mask R-CNN front-end on the GPU:
+#   RGB-D bag -> mask_rcnn_ros (Mask R-CNN, Matterport COCO weights, inference only)
+#             -> depth_segmentation (geometric + semantic instance segmentation)
+#             -> gsm_node (instance-aware semantic global segment map)
+#
+# Layered on the CPU demo image (build that first, from the repo root):
+#   docker build --progress=plain -t osrr/ethz-asl__voxblox-plusplus:demo .
+#   docker build --progress=plain -f docker/Dockerfile.gpu -t osrr/ethz-asl__voxblox-plusplus:gpu .
+#
+# Run on the ASL office-floor bag (downloaded into /data if missing, like the CPU demo) with the
+# COCO weights mask_rcnn_coco.h5 (246 MB, github.com/matterport/Mask_RCNN/releases/tag/v2.0)
+# in <weights_dir> (downloaded automatically into /weights if missing and writable):
+#   docker run --rm --gpus all --cpus=3 --name osrr_vpp_gpu -e ROS_MASTER_PORT=11765 \
+#     -v <data>:/data -v <weights_dir>:/weights osrr/ethz-asl__voxblox-plusplus:gpu
+#   env: PLAY_SECONDS=60 PLAY_RATE=0.4 START_SECONDS=0 CAMERA=both|ps_front|ps_table
+#        SCENE=asl_office_floor|scenenn  (scenenn: /data/scenenn_231.bag, one camera, upstream
+#        scenenn_dataset.launch settings)
+# SceneNN 231 (paper's example sequence; scenenn_231.zip 3.7 GB from doi:10.3929/ethz-c-000788341,
+# unzipped automatically from /data/scenenn_231.zip), full bag at the upstream rate 0.2 (~16 min):
+#   docker run ... -e SCENE=scenenn -e PLAY_SECONDS=190 osrr/ethz-asl__voxblox-plusplus:gpu
+# then a best-effort 3D instance AP (IoU 0.5, paper's 9 classes) against the SceneNN annotation
+# (231.ply + 231.xml from https://hkust-vgd.ust.hk/scenenn/main/231/ in <gt>):
+#   docker run --rm -e NVIDIA_VISIBLE_DEVICES=void -v <data>:/data -v <gt>:/gt:ro \
+#     osrr/ethz-asl__voxblox-plusplus:gpu python3 /vpp_docker/gpu/eval_scenenn_ap.py /data/out_gpu_scenenn /gt
+#
+# Prints the Mask R-CNN detections, the frames integrated, and the semantic instances in the map
+# (get_list_semantic_instances), saves vpp_instances/*.ply + merged mesh, then RESULT: PASS|FAIL.
+#
+# TensorFlow: mask_rcnn_ros targets TF 1.x / Keras 2.1 (no Ampere support in TF 1.4). We use
+# NVIDIA's TF 1.15 build (nvidia-tensorflow 1.15.5+nv22.12, CUDA 11.8 / cuDNN 8 pip wheels, native
+# sm_86) on the image's Python 3.8, plus Keras 2.1.6, with Python-3 fixes for mask_rcnn_ros
+# (docker/gpu/patch_mask_rcnn.py; a sed adds a per-image "[osrr] detect" timing log). Recipe shared with the ethz-asl/tsdf-plusplus replication.
+ARG BASE=osrr/ethz-asl__voxblox-plusplus:demo
+FROM ${BASE}
+
+RUN apt-get update && apt-get install -y --no-install-recommends python3-pip \
+    && rm -rf /var/lib/apt/lists/*
+
+# nvidia-tensorflow pins tensorrt 8.6.1, whose bindings are no longer on pypi.nvidia.com: install
+# the wheel without deps, then its declared requirements minus tensorrt (only for TF-TRT), DALI,
+# and protobuf/h5py (pinned below). pip upgraded: Focal's pip 20 rejects duplicate requirements.
+RUN python3 -m pip install --no-cache-dir 'pip==23.3.2' \
+ && python3 -m pip install --no-cache-dir --no-deps --extra-index-url https://pypi.nvidia.com \
+        nvidia-tensorflow==1.15.5+nv22.12 \
+ && python3 -c "import importlib.metadata as m; print('\\n'.join(r for r in m.requires('nvidia-tensorflow') if not r.startswith(('tensorrt','protobuf','h5py','nvidia-dali')) and 'extra ==' not in r))" > /tmp/tf_req.txt \
+ && cat /tmp/tf_req.txt \
+ && python3 -m pip install --no-cache-dir --extra-index-url https://pypi.nvidia.com -r /tmp/tf_req.txt \
+        keras==2.1.6 'h5py==2.10.0' 'protobuf==3.20.3' \
+        'numpy==1.22.4' 'scikit-image==0.18.3' 'matplotlib<3.6' 'ipython<8.13' 'Pillow<10'
+
+# mask_rcnn_ros (5baaa44) is already in the workspace (cloned from the upstream rosinstall and
+# built for its messages); patch it for Python 3 and rebuild.
+COPY docker/gpu/patch_mask_rcnn.py /tmp/patch_mask_rcnn.py
+RUN git -C /catkin_ws/src/mask_rcnn_ros log -1 --format=%h \
+ && python3 /tmp/patch_mask_rcnn.py /catkin_ws/src/mask_rcnn_ros \
+ && f=/catkin_ws/src/mask_rcnn_ros/scripts/mask_rcnn_node.py \
+ && sed -i 's/^import threading$/import threading\nimport time/; s/^\( *\)results = self._model.detect(\[np_image\], verbose=0)$/\1_t0 = time.time()\n\1results = self._model.detect([np_image], verbose=0)\n\1rospy.loginfo("[osrr] detect %.3f s", time.time() - _t0)/' $f \
+ && grep -n "osrr\|^import time" $f \
+ && cd /catkin_ws && source /opt/ros/noetic/setup.bash \
+ && catkin build --no-status -j3 mask_rcnn_ros 2>&1 | tail -n 5 \
+ && source devel/setup.bash && python3 -c "from mask_rcnn_ros import model, coco, utils; import matplotlib, cv2, keras, tensorflow; print('mask_rcnn_ros import OK', tensorflow.__version__, keras.__version__)"
+
+COPY docker /vpp_docker
+RUN chmod +x /vpp_docker/*.sh /vpp_docker/gpu/*.sh /vpp_docker/gpu/*.py
+# Do not let TensorFlow grab the whole (shared) GPU.
+ENV TF_FORCE_GPU_ALLOW_GROWTH=true TF_CPP_MIN_LOG_LEVEL=1
+CMD ["/vpp_docker/gpu/run_semantic.sh"]
